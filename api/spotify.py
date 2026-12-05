@@ -38,9 +38,8 @@ def get_lastfm_track():
 
         meta = listens[0].get("track_metadata", {})
         info = meta.get("additional_info", {}) or {}
-        mapping = meta.get("mbid_mapping", {}) or {}
-        mbid = mapping.get("caa_release_mbid") or mapping.get("release_mbid") or info.get("release_mbid")
-        image = [{"size": "large", "#text": f"https://coverartarchive.org/release/{mbid}/front-250"}] if mbid else []
+        cover = get_cover_url(meta)
+        image = [{"size": "large", "#text": cover}] if cover else []
 
         track = {
             "name": meta.get("track_name", "Unknown Track"),
@@ -80,6 +79,38 @@ def getTemplate():
 def loadImageB64(url):
     response = requests.get(url)
     return b64encode(response.content).decode("ascii")
+
+def get_cover_url(meta):
+    info = meta.get("additional_info", {}) or {}
+    mapping = meta.get("mbid_mapping", {}) or {}
+
+    spotify_url = next(
+        (v for v in (info.get("origin_url"), info.get("spotify_id"))
+         if isinstance(v, str) and "open.spotify.com/track" in v),
+        None,
+    )
+    if spotify_url:
+        try:
+            r = requests.get("https://open.spotify.com/oembed",
+                             params={"url": spotify_url}, timeout=5)
+            if r.ok and r.json().get("thumbnail_url"):
+                return r.json()["thumbnail_url"]
+        except Exception as e:
+            print(f"[cover] spotify oembed: {e!r}")
+
+    try:
+        q = f'artist:"{meta.get("artist_name", "")}" track:"{meta.get("track_name", "")}"'
+        r = requests.get("https://api.deezer.com/search", params={"q": q, "limit": 1}, timeout=5)
+        data = r.json().get("data", []) if r.ok else []
+        if data:
+            return data[0]["album"]["cover_medium"]
+    except Exception as e:
+        print(f"[cover] deezer: {e!r}")
+
+    mbid = mapping.get("caa_release_mbid") or mapping.get("release_mbid") or info.get("release_mbid")
+    if mbid:
+        return f"https://coverartarchive.org/release/{mbid}/front-250"
+    return None
 
 def makeSVG(track, bg_color, bd_color):
     barCount = 84
